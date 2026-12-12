@@ -108,6 +108,7 @@ export function activeTranscodes() {
 }
 
 export function startCamera(camera) {
+  if (camera.source === 'push') return null;   // pushed by an agent, nothing to run on the server
   const already = isRunning(camera.id);
   if (!already && config.maxStreams > 0 && activeCount() >= config.maxStreams) {
     throw new Error(`Stream limit reached (${config.maxStreams} simultaneous cameras). Stop another camera or raise MAX_STREAMS.`);

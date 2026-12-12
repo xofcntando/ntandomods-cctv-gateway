@@ -631,6 +631,7 @@
           <div class="field">
             <label for="c-source">Stream type</label>
             <select class="input" id="c-source" ${editing ? 'disabled' : ''}>
+              <option value="push" ${editing && cam.source === 'push' ? 'selected' : ''}>Push agent - car, robot or camera with no public IP</option>
               <option value="rtsp" ${editing && cam.source === 'rtsp' ? 'selected' : ''}>RTSP — most IP cameras & NVRs</option>
               <option value="http" ${editing && cam.source === 'http' ? 'selected' : ''}>HTTP — MJPEG or HLS stream URL</option>
               <option value="demo" ${editing && cam.source === 'demo' ? 'selected' : ''}>Demo feed — test without a camera</option>
@@ -673,7 +674,7 @@
 
     const sourceSel = $('#c-source');
     const syncSource = () => {
-      const demo = sourceSel.value === 'demo';
+      const demo = ['demo', 'push'].includes(sourceSel.value);
       $('#url-field').classList.toggle('hidden', demo);
       $('#cred-fields').classList.toggle('hidden', demo);
     };
@@ -744,6 +745,7 @@
           toast('Camera updated');
         } else {
           const created = await api('/cameras', { method: 'POST', body });
+          if (created.agentCommand) prompt('Run this on the car/robot (script: /agent/ntando-agent.sh on this site). Set SOURCE to your camera, e.g. /dev/video0 or rtsp://192.168.1.10/stream:', created.agentCommand);
           if (created.warning) toast(created.warning, 'err');
           else toast('Camera added — stream is warming up');
         }
@@ -894,7 +896,7 @@
           video.play().catch(() => log('Autoplay blocked — press Play'));
         } else if (window.Hls && window.Hls.isSupported()) {
           if (state.hls) { try { state.hls.destroy(); } catch {} }
-          const hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2, maxBufferLength: 6, enableWorker: true });
+          const hls = new window.Hls({ lowLatencyMode: true, liveSyncDurationCount: 2, liveMaxLatencyDurationCount: 4, maxLiveSyncPlaybackRate: 1.5, maxBufferLength: 6, enableWorker: true });
           state.hls = hls;
           hls.loadSource(src);
           hls.attachMedia(video);

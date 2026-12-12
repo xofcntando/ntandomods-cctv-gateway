@@ -24,6 +24,12 @@ function privateHostWarning(url) {
   return null;
 }
 
+function agentCommand(req, camera) {
+  if (camera.source !== 'push') return null;
+  const base = config.publicUrl || `${req.headers['x-forwarded-proto'] || req.protocol}://${req.headers['x-forwarded-host'] || req.get('host')}`;
+  return `GATEWAY=${base} CAM_ID=${camera.id} KEY=${camera.ingestKey} SOURCE=/dev/video0 ./ntando-agent.sh`;
+}
+
 const router = Router();
 router.use(requireAuth);
 
@@ -67,9 +73,9 @@ router.post('/', (req, res) => {
 
     const name = String(req.body?.name || '').trim();
     if (!name) return res.status(400).json({ error: 'Give the camera a name' });
-    const source = ['rtsp', 'http', 'demo'].includes(req.body?.source) ? req.body.source : 'rtsp';
+    const source = ['rtsp', 'http', 'demo', 'push'].includes(req.body?.source) ? req.body.source : 'rtsp';
     const url = String(req.body?.url || '').trim();
-    if (source !== 'demo') {
+    if (source !== 'demo' && source !== 'push') {
       if (!url) return res.status(400).json({ error: 'Enter the camera stream URL' });
       if (!/^(rtsp|rtsps|http|https):\/\//i.test(url)) return res.status(400).json({ error: 'URL must start with rtsp://, rtsps://, http:// or https://' });
     }
@@ -80,7 +86,7 @@ router.post('/', (req, res) => {
     const camera = {
       id: crypto.randomUUID().slice(0, 8), ownerId: req.user.id,
       name: name.slice(0, 60), location: String(req.body?.location || '').slice(0, 80),
-      source, url, username: String(req.body?.username || '').slice(0, 64),
+      source, url, ingestKey: source === 'push' ? crypto.randomBytes(18).toString('hex') : undefined, username: String(req.body?.username || '').slice(0, 64),
       password: encrypt(String(req.body?.password || ''), config.appSecret),
       transport: req.body?.transport === 'udp' ? 'udp' : 'tcp',
       transcode: req.body?.transcode !== false, audio: req.body?.audio !== false,
@@ -104,8 +110,16 @@ router.post('/', (req, res) => {
     if (camera.motionEnabled && !streamWarning) {
       try { startMotionDetector(camera, (event) => db.addEvent(event)); } catch (e) { console.error('[motion] start failed', e.message); }
     }
-    res.status(201).json({ camera: publicCamera(camera), warning: streamWarning });
+    res.status(201).json({ camera: publicCamera(camera), warning: streamWarning, agentCommand: agentCommand(req, camera) });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.get('/:id/agent', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  const cmd = agentCommand(req, camera);
+  if (!cmd) return res.status(400).json({ error: 'Only push cameras use the agent' });
+  res.json({ command: cmd, script: '/agent/ntando-agent.sh' });
 });
 
 router.get('/:id', (req, res) => {

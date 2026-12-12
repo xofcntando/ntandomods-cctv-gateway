@@ -12,6 +12,7 @@ import { stopAll, startCamera } from './streamManager.js';
 import { stopAllDetectors, startMotionDetector } from './motion.js';
 import authRoutes from './routes/auth.js';
 import cameraRoutes from './routes/cameras.js';
+import ingestRoutes from './routes/ingest.js';
 import adminRoutes from './routes/admin.js';
 import mediaRoutes from './routes/media.js';
 
@@ -41,6 +42,7 @@ app.get('/api/meta', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/ingest', ingestRoutes);
 app.use('/api/cameras', cameraRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/media', mediaRoutes);
