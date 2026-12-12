@@ -586,6 +586,16 @@
   /* --------------------------------------------------------- camera modal */
   function closeModal() { $('#modal-root').innerHTML = ''; }
 
+  function openModal(title, bodyHtml, { wide = false } = {}) {
+    const root = $('#modal-root');
+    root.innerHTML = `<div class="modal-backdrop" id="backdrop"><div class="modal" role="dialog" aria-modal="true" ${wide ? 'style="max-width:760px"' : ''}>
+      <div class="modal-head"><div><h3>${esc(title)}</h3></div><button class="modal-x" id="modal-close" aria-label="Close">${I.x}</button></div>
+      <div class="modal-body">${bodyHtml}</div>
+    </div></div>`;
+    $('#modal-close').onclick = closeModal;
+    $('#backdrop').addEventListener('click', (e) => { if (e.target.id === 'backdrop') closeModal(); });
+  }
+
   function openCameraModal(cam = null) {
     const editing = Boolean(cam);
     const root = $('#modal-root');
@@ -716,8 +726,9 @@
           await api(`/cameras/${cam.id}`, { method: 'PATCH', body });
           toast('Camera updated');
         } else {
-          await api('/cameras', { method: 'POST', body });
-          toast('Camera added — stream is warming up');
+          const created = await api('/cameras', { method: 'POST', body });
+          if (created.warning) toast(created.warning, 'err');
+          else toast('Camera added — stream is warming up');
         }
         close();
         if (state.route.startsWith('#/app/cam/')) location.hash = '#/app';
@@ -1181,7 +1192,11 @@
       view.innerHTML = shell(`
         <div class="app-head">
           <div><h1>Admin console</h1><p>Signed in as ${esc(state.user.name)} · gateway owner</p></div>
-          <div class="app-head-actions"><button class="btn btn-ghost btn-sm" id="ad-refresh">${I.refresh} Refresh</button></div>
+          <div class="app-head-actions">
+            <button class="btn btn-ghost btn-sm" id="ad-backup" title="Download db.json">${I.download} Backup</button>
+            <button class="btn btn-ghost btn-sm" id="ad-snapshot" title="Copy DB_SNAPSHOT value">${I.copy} Snapshot</button>
+            <button class="btn btn-ghost btn-sm" id="ad-refresh">${I.refresh} Refresh</button>
+          </div>
         </div>
         <div class="stat-grid">
           <div class="stat"><span>Users</span><strong>${s.users}</strong><small>${s.pending} awaiting approval</small></div>
@@ -1200,6 +1215,43 @@
       `, 'admin');
 
       $('#ad-refresh').onclick = () => renderAdmin(view);
+      $('#ad-backup').onclick = async () => {
+        try {
+          const res = await fetch('/api/admin/backup', { headers: { authorization: `Bearer ${state.token}` } });
+          if (!res.ok) throw new Error('Backup failed');
+          const blob = await res.blob();
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `ntandomods-backup-${new Date().toISOString().slice(0, 10)}.json`;
+          a.click();
+          URL.revokeObjectURL(a.href);
+          toast('Backup downloaded');
+        } catch (err) { toast(err.message, 'err'); }
+      };
+      $('#ad-snapshot').onclick = async () => {
+        try {
+          const snap = await api('/admin/snapshot');
+          openModal('Free-tier snapshot', `
+            <p class="muted" style="font-size:13.5px;margin-bottom:12px">
+              Render's free instances have no disk, so accounts and cameras reset on every redeploy.
+              Paste this value into the <span class="mono">${esc(snap.envVar)}</span> environment variable
+              to restore ${snap.counts.users} users and ${snap.counts.cameras} cameras on the next boot.
+            </p>
+            <textarea class="input mono" id="snap-val" rows="8" style="font-size:11px;resize:vertical" readonly>${esc(snap.base64)}</textarea>
+            <div class="row" style="gap:8px;margin-top:12px">
+              <button class="btn btn-primary btn-sm" id="snap-copy">${I.copy} Copy value</button>
+              <span class="dim" style="font-size:11.5px">${bytes(snap.bytes)} of base64</span>
+            </div>
+            <p class="dim" style="font-size:11.5px;margin-top:12px">${esc(snap.instructions)}</p>
+          `);
+          $('#snap-copy').onclick = async () => {
+            const el = $('#snap-val');
+            el.select();
+            try { await navigator.clipboard.writeText(el.value); toast('Snapshot copied'); }
+            catch { document.execCommand('copy'); toast('Snapshot copied'); }
+          };
+        } catch (err) { toast(err.message, 'err'); }
+      };
       $$('.tab').forEach((t) => { t.onclick = () => { state.adminTab = t.dataset.tab; renderAdmin(view); }; });
       renderAdminBody();
     } catch (err) {

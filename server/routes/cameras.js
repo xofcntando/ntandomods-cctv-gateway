@@ -76,11 +76,18 @@ router.post('/', (req, res) => {
     };
     db.addCamera(camera);
     db.audit({ action: 'camera.create', actor: req.user.email, detail: `${camera.name} (${source})` });
-    try { startCamera(camera); } catch (e) { console.error('[camera] start failed', e.message); }
-    if (camera.motionEnabled) {
+    let streamWarning = null;
+    try { startCamera(camera); }
+    catch (e) {
+      // e.g. MAX_STREAMS reached on a small instance — keep the camera, warn the client
+      streamWarning = e.message;
+      console.error('[camera] start failed', e.message);
+      db.updateCamera(camera.id, { monitoring: false });
+    }
+    if (camera.motionEnabled && !streamWarning) {
       try { startMotionDetector(camera, (event) => db.addEvent(event)); } catch (e) { console.error('[motion] start failed', e.message); }
     }
-    res.status(201).json({ camera: publicCamera(camera) });
+    res.status(201).json({ camera: publicCamera(camera), warning: streamWarning });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -131,7 +138,8 @@ router.post('/:id/test', async (req, res) => {
 router.post('/:id/start', (req, res) => {
   const camera = owned(req, res);
   if (!camera) return;
-  startCamera(camera);
+  try { startCamera(camera); }
+  catch (e) { return res.status(429).json({ error: e.message, limit: true }); }
   db.updateCamera(camera.id, { monitoring: true });
   setTimeout(() => res.json({ camera: publicCamera(db.cameraById(camera.id)) }), 500);
 });

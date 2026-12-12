@@ -42,10 +42,15 @@ function inputArgs(camera) {
 
 function videoArgs(camera) {
   if (camera.transcode === false) return ['-c:v', 'copy'];
-  const bitrate = camera.bitrate || '1800k';
-  return ['-c:v', 'libx264', '-preset', camera.preset || 'veryfast', '-tune', 'zerolatency',
+  const bitrate = camera.bitrate || config.defaultBitrate || '1800k';
+  const args = ['-c:v', 'libx264', '-preset', camera.preset || config.transcodePreset || 'veryfast', '-tune', 'zerolatency',
     '-pix_fmt', 'yuv420p', '-profile:v', 'main', '-g', '50', '-sc_threshold', '0',
     '-b:v', bitrate, '-maxrate', bitrate, '-bufsize', '3600k'];
+  // free instances are memory constrained — downscale and cap encoder threads
+  const scale = camera.scale || config.transcodeScale;
+  if (scale) args.push('-vf', `scale=${scale}`);
+  if (config.transcodeThreads > 0) args.push('-threads', String(config.transcodeThreads));
+  return args;
 }
 const audioArgs = (camera) => (camera.audio === false ? ['-an'] : ['-c:a', 'aac', '-b:a', '64k', '-ac', '1']);
 
@@ -61,6 +66,10 @@ function pushLog(state, chunk) {
 }
 
 export function startCamera(camera) {
+  // free instances have limited RAM — refuse to over-subscribe ffmpeg
+  if (!isRunning(camera.id) && config.maxStreams > 0 && activeCount() >= config.maxStreams) {
+    throw new Error(`Stream limit reached (${config.maxStreams} simultaneous cameras). Stop another camera or raise MAX_STREAMS.`);
+  }
   stopCamera(camera.id);
   const outDir = hlsDirFor(camera.id);
   fs.rmSync(outDir, { recursive: true, force: true });

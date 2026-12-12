@@ -103,4 +103,26 @@ router.post('/cameras/:id/stop', (req, res) => {
 
 router.get('/audit', (req, res) => res.json({ audit: db.auditLog(100) }));
 
+/* ---- free-tier persistence helpers -------------------------------------
+   Render's free instances have no disk, so the whole database is exported as
+   base64 and pasted into the DB_SNAPSHOT environment variable. On boot the
+   server writes it back to db.json before seeding the admin account.        */
+
+router.get('/backup', (req, res) => {
+  db.audit({ action: 'db.backup', actor: req.user.email, detail: 'download' });
+  res.setHeader('content-disposition', `attachment; filename="ntandomods-backup-${new Date().toISOString().slice(0, 10)}.json"`);
+  res.type('application/json').send(db.snapshotJson());
+});
+
+router.get('/snapshot', (req, res) => {
+  const b64 = db.snapshotBase64();
+  res.json({
+    envVar: 'DB_SNAPSHOT',
+    base64: b64,
+    bytes: Buffer.byteLength(b64, 'utf8'),
+    counts: db.stats(),
+    instructions: 'Render Dashboard → your service → Environment → add DB_SNAPSHOT with this value → Save (redeploys).',
+  });
+});
+
 export default router;

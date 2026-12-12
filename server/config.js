@@ -47,6 +47,15 @@ export const config = {
   hlsTime: Number(process.env.HLS_TIME || 1),
   hlsListSize: Number(process.env.HLS_LIST_SIZE || 6),
   segmentSeconds: Number(process.env.RECORD_SEGMENT_SECONDS || 300),
+  // resource guards — free instances have 512MB RAM, so keep transcoding lean
+  maxStreams: Number(process.env.MAX_STREAMS || 4),
+  transcodePreset: process.env.TRANSCODE_PRESET || 'veryfast',
+  transcodeScale: process.env.TRANSCODE_SCALE || '',      // e.g. "854:-2"
+  transcodeThreads: Number(process.env.TRANSCODE_THREADS || 0),
+  defaultBitrate: process.env.DEFAULT_BITRATE || '1800k',
+  // free-tier persistence: restore db.json from a base64 env var on boot
+  dbSnapshot: process.env.DB_SNAPSHOT || '',
+  ephemeral: !process.env.DATA_DIR || process.env.DATA_DIR === '/app/data',
   publicUrl: process.env.PUBLIC_URL || '',
   adminUsername: process.env.ADMIN_USERNAME || 'Ntando',
   adminPassword: process.env.ADMIN_PASSWORD || 'mods',

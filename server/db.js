@@ -1,11 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { paths } from './config.js';
+import { paths, config } from './config.js';
 
 const EMPTY = { users: [], cameras: [], events: [], audit: [], meta: { createdAt: new Date().toISOString() } };
 
+/* Free Render instances have no persistent disk, so the database is restored
+   from the DB_SNAPSHOT environment variable (base64 of db.json) on boot.
+   The admin console can produce that value from the current database. */
+function restoreFromSnapshot(file) {
+  const raw = String(config.dbSnapshot || '').trim();
+  if (!raw) return false;
+  if (fs.existsSync(file)) return false;              // real data wins
+  try {
+    const json = Buffer.from(raw, 'base64').toString('utf8');
+    JSON.parse(json);                                  // validate before writing
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, json, { mode: 0o600 });
+    console.log('[db] restored database from DB_SNAPSHOT');
+    return true;
+  } catch (err) {
+    console.error('[db] DB_SNAPSHOT is not valid base64 JSON:', err.message);
+    return false;
+  }
+}
+
 class Store {
-  constructor(file) { this.file = file; this.data = structuredClone(EMPTY); this.timer = null; this.load(); }
+  constructor(file) { this.file = file; this.data = structuredClone(EMPTY); this.timer = null; restoreFromSnapshot(file); this.load(); }
   load() {
     try {
       if (fs.existsSync(this.file)) {
@@ -64,6 +84,17 @@ class Store {
     this.save();
   }
   auditLog(limit = 50) { return this.data.audit.slice(0, limit); }
+  /* base64 of the whole database — paste into DB_SNAPSHOT to survive a redeploy */
+  snapshotBase64() { return Buffer.from(JSON.stringify(this.data), 'utf8').toString('base64'); }
+  snapshotJson() { return JSON.stringify(this.data, null, 2); }
+  stats() {
+    return {
+      users: this.data.users.length,
+      cameras: this.data.cameras.length,
+      events: this.data.events.length,
+      bytes: Buffer.byteLength(JSON.stringify(this.data), 'utf8'),
+    };
+  }
 }
 export const db = new Store(paths.db);
 process.on('exit', () => db.flush());

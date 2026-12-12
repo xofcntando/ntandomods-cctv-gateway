@@ -1,9 +1,17 @@
-# Render blueprint — deploy this file from the Render dashboard ("New > Blueprint")
+# Render blueprint — deploy from the Render dashboard with "New > Blueprint".
+#
+# This file targets the FREE instance type: no credit card, no persistent disk.
+# Because free instances have no disk, the database lives in the container's
+# ephemeral filesystem and is restored on boot from the DB_SNAPSHOT env var.
+# See "Keeping data on the free tier" in README.md.
+#
+# Want a real disk and always-on streaming? Switch plan to "starter" and
+# uncomment the disk block at the bottom.
 services:
   - type: web
     name: ntandomods-cctv-gateway
     runtime: docker
-    plan: starter
+    plan: free
     region: oregon
     dockerfilePath: ./Dockerfile
     dockerContext: .
@@ -13,11 +21,11 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATA_DIR
-        value: /data
+        value: /app/data          # ephemeral on free — no disk required
       - key: ADMIN_USERNAME
         value: Ntando
       - key: ADMIN_PASSWORD
-        sync: false          # set in the dashboard — defaults to "mods"
+        sync: false               # set in the dashboard, defaults to "mods"
       - key: ADMIN_EMAIL
         value: ntando@ntandomods.com
       - key: JWT_SECRET
@@ -32,7 +40,29 @@ services:
         value: "60"
       - key: MAX_USERS
         value: "500"
-    disk:
-      name: cctv-data
-      mountPath: /data
-      sizeGB: 10
+
+      # ---- free-tier resource guards (512MB RAM) ----
+      - key: MAX_STREAMS
+        value: "2"                # simultaneous live transcodes
+      - key: TRANSCODE_PRESET
+        value: ultrafast
+      - key: TRANSCODE_SCALE
+        value: "960:-2"           # downscale before encoding
+      - key: TRANSCODE_THREADS
+        value: "1"
+      - key: DEFAULT_BITRATE
+        value: "1200k"
+      - key: HLS_LIST_SIZE
+        value: "4"
+
+      # ---- free-tier persistence ----
+      # Paste the base64 blob from Admin console > Backup to restore accounts,
+      # cameras and plans after a redeploy. Leave blank for a clean install.
+      - key: DB_SNAPSHOT
+        sync: false
+
+    # Paid plans only: uncomment for a real disk and set plan: starter above.
+    # disk:
+    #   name: cctv-data
+    #   mountPath: /data
+    #   sizeGB: 10
