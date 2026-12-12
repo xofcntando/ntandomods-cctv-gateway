@@ -8,6 +8,22 @@ Paste a camera's stream URL once. The server transcodes it with ffmpeg into HLS,
 
 ---
 
+## Screenshots
+
+| Landing page | Create account (admin approval) |
+| --- | --- |
+| ![Landing](docs/screenshots/01-landing.png) | ![Register](docs/screenshots/02-register.png) |
+
+| Camera wall | Live player |
+| --- | --- |
+| ![Camera wall](docs/screenshots/03-camera-wall.png) | ![Live player](docs/screenshots/04-live-player.png) |
+
+| Admin console | Plans & billing |
+| --- | --- |
+| ![Admin](docs/screenshots/05-admin-console.png) | ![Plans](docs/screenshots/06-plans.png) |
+
+---
+
 ## What's inside
 
 | Area | Details |
