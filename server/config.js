@@ -1,0 +1,56 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
+
+export const paths = {
+  root: ROOT, public: path.join(ROOT, 'public'), data: DATA_DIR,
+  hls: path.join(DATA_DIR, 'hls'), recordings: path.join(DATA_DIR, 'recordings'),
+  events: path.join(DATA_DIR, 'events'), tmp: path.join(DATA_DIR, 'tmp'),
+  db: path.join(DATA_DIR, 'db.json'), secrets: path.join(DATA_DIR, 'secrets.json'),
+};
+for (const dir of [paths.data, paths.hls, paths.recordings, paths.events, paths.tmp]) {
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+}
+
+function loadSecrets() {
+  let stored = {};
+  try { if (fs.existsSync(paths.secrets)) stored = JSON.parse(fs.readFileSync(paths.secrets, 'utf8')); } catch { stored = {}; }
+  const jwtSecret = process.env.JWT_SECRET || stored.jwtSecret || crypto.randomBytes(48).toString('base64url');
+  const appSecret = process.env.APP_SECRET || stored.appSecret || crypto.randomBytes(48).toString('base64url');
+  if (!process.env.JWT_SECRET || !process.env.APP_SECRET) {
+    try { fs.writeFileSync(paths.secrets, JSON.stringify({ jwtSecret, appSecret }), { mode: 0o600 }); } catch {}
+  }
+  return { jwtSecret, appSecret };
+}
+const secrets = loadSecrets();
+
+export const config = {
+  port: Number(process.env.PORT || 8080),
+  host: process.env.HOST || '0.0.0.0',
+  env: process.env.NODE_ENV || 'development',
+  ffmpeg: process.env.FFMPEG_PATH || 'ffmpeg',
+  ffprobe: process.env.FFPROBE_PATH || 'ffprobe',
+  jwtSecret: secrets.jwtSecret,
+  appSecret: secrets.appSecret,
+  sessionTtl: process.env.SESSION_TTL || '30d',
+  streamTokenTtl: Number(process.env.STREAM_TOKEN_TTL || 21600),
+  allowRegistration: process.env.ALLOW_REGISTRATION !== 'false',
+  requireApproval: process.env.REQUIRE_APPROVAL !== 'false',
+  maxCameras: Number(process.env.MAX_CAMERAS || 60),
+  maxUsers: Number(process.env.MAX_USERS || 500),
+  hlsTime: Number(process.env.HLS_TIME || 1),
+  hlsListSize: Number(process.env.HLS_LIST_SIZE || 6),
+  segmentSeconds: Number(process.env.RECORD_SEGMENT_SECONDS || 300),
+  publicUrl: process.env.PUBLIC_URL || '',
+  adminUsername: process.env.ADMIN_USERNAME || 'Ntando',
+  adminPassword: process.env.ADMIN_PASSWORD || 'mods',
+  adminEmail: process.env.ADMIN_EMAIL || 'ntando@ntandomods.com',
+  brand: 'NtandoMods',
+};
+export default config;

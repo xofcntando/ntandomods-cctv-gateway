@@ -1,0 +1,8 @@
+node_modules
+data
+.git
+.env
+.env.*
+*.log
+README.md
+generated_images

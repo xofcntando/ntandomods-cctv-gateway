@@ -1,0 +1,221 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { db } from '../db.js';
+import { config } from '../config.js';
+import { planFor } from '../plans.js';
+import { requireAuth } from '../auth.js';
+import { encrypt, signToken, redactUrl } from '../crypto.js';
+import {
+  startCamera, stopCamera, streamStatus, snapshot, startRecording, stopRecording,
+  recordingStatus, listRecordings, deleteRecording,
+} from '../streamManager.js';
+import { startMotionDetector, stopMotionDetector, motionStatus } from '../motion.js';
+import { probeCamera } from '../probe.js';
+
+const router = Router();
+router.use(requireAuth);
+
+export function publicCamera(camera) {
+  return {
+    id: camera.id, name: camera.name, location: camera.location || '', source: camera.source,
+    url: redactUrl(camera.url), username: camera.username || '', hasPassword: Boolean(camera.password),
+    transport: camera.transport || 'tcp', transcode: camera.transcode !== false,
+    audio: camera.audio !== false, bitrate: camera.bitrate || '1800k',
+    motionEnabled: Boolean(camera.motionEnabled), motionSensitivity: camera.motionSensitivity || 7,
+    monitoring: Boolean(camera.monitoring), recording: Boolean(camera.recording),
+    createdAt: camera.createdAt, updatedAt: camera.updatedAt || camera.createdAt,
+    stream: streamStatus(camera.id), motion: motionStatus(camera.id), recorder: recordingStatus(camera.id),
+  };
+}
+
+const owned = (req, res) => {
+  const camera = db.cameraById(req.params.id);
+  if (!camera) { res.status(404).json({ error: 'Camera not found' }); return null; }
+  if (camera.ownerId !== req.user.id && req.user.role !== 'admin') {
+    res.status(403).json({ error: 'You do not have access to this camera' }); return null;
+  }
+  return camera;
+};
+
+router.get('/', (req, res) => {
+  const plan = planFor(req.user.plan);
+  res.json({
+    cameras: db.camerasFor(req.user.id).map(publicCamera),
+    plan: { id: plan.id, name: plan.name, cameraLimit: plan.cameras, recording: plan.recording, motionAlerts: plan.motionAlerts },
+  });
+});
+
+router.post('/', (req, res) => {
+  try {
+    const plan = planFor(req.user.plan);
+    if (db.camerasFor(req.user.id).length >= plan.cameras) {
+      return res.status(402).json({ error: `Your ${plan.name} plan allows ${plan.cameras} camera${plan.cameras === 1 ? '' : 's'}. Upgrade to add more.`, upgrade: true });
+    }
+    if (db.cameras().length >= config.maxCameras) return res.status(507).json({ error: 'This gateway has reached its camera capacity' });
+
+    const name = String(req.body?.name || '').trim();
+    if (!name) return res.status(400).json({ error: 'Give the camera a name' });
+    const source = ['rtsp', 'http', 'demo'].includes(req.body?.source) ? req.body.source : 'rtsp';
+    const url = String(req.body?.url || '').trim();
+    if (source !== 'demo') {
+      if (!url) return res.status(400).json({ error: 'Enter the camera stream URL' });
+      if (!/^(rtsp|rtsps|http|https):\/\//i.test(url)) return res.status(400).json({ error: 'URL must start with rtsp://, rtsps://, http:// or https://' });
+    }
+
+    const camera = {
+      id: crypto.randomUUID().slice(0, 8), ownerId: req.user.id,
+      name: name.slice(0, 60), location: String(req.body?.location || '').slice(0, 80),
+      source, url, username: String(req.body?.username || '').slice(0, 64),
+      password: encrypt(String(req.body?.password || ''), config.appSecret),
+      transport: req.body?.transport === 'udp' ? 'udp' : 'tcp',
+      transcode: req.body?.transcode !== false, audio: req.body?.audio !== false,
+      bitrate: String(req.body?.bitrate || '1800k'),
+      motionEnabled: Boolean(req.body?.motionEnabled) && plan.motionAlerts,
+      motionSensitivity: Number(req.body?.motionSensitivity || 7),
+      monitoring: false, recording: false, createdAt: new Date().toISOString(),
+    };
+    db.addCamera(camera);
+    db.audit({ action: 'camera.create', actor: req.user.email, detail: `${camera.name} (${source})` });
+    try { startCamera(camera); } catch (e) { console.error('[camera] start failed', e.message); }
+    if (camera.motionEnabled) {
+      try { startMotionDetector(camera, (event) => db.addEvent(event)); } catch (e) { console.error('[motion] start failed', e.message); }
+    }
+    res.status(201).json({ camera: publicCamera(camera) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+router.get('/:id', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  res.json({ camera: publicCamera(camera) });
+});
+
+router.patch('/:id', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  const patch = {};
+  if (req.body?.name) patch.name = String(req.body.name).slice(0, 60);
+  if (req.body?.location !== undefined) patch.location = String(req.body.location).slice(0, 80);
+  if (req.body?.username !== undefined) patch.username = String(req.body.username).slice(0, 64);
+  if (req.body?.password) patch.password = encrypt(String(req.body.password), config.appSecret);
+  if (req.body?.transport) patch.transport = req.body.transport === 'udp' ? 'udp' : 'tcp';
+  if (req.body?.transcode !== undefined) patch.transcode = Boolean(req.body.transcode);
+  if (req.body?.audio !== undefined) patch.audio = Boolean(req.body.audio);
+  if (req.body?.bitrate) patch.bitrate = String(req.body.bitrate);
+  if (req.body?.motionSensitivity) patch.motionSensitivity = Number(req.body.motionSensitivity);
+  if (req.body?.url) {
+    const url = String(req.body.url).trim();
+    if (!/^(rtsp|rtsps|http|https):\/\//i.test(url)) return res.status(400).json({ error: 'Invalid stream URL' });
+    patch.url = url;
+  }
+  const updated = db.updateCamera(camera.id, patch);
+  if (patch.url || patch.username || patch.password || patch.transport) { try { startCamera(updated); } catch {} }
+  res.json({ camera: publicCamera(updated) });
+});
+
+router.delete('/:id', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  stopCamera(camera.id); stopRecording(camera.id); stopMotionDetector(camera.id);
+  db.removeCamera(camera.id);
+  db.audit({ action: 'camera.delete', actor: req.user.email, detail: camera.name });
+  res.json({ ok: true });
+});
+
+router.post('/:id/test', async (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  res.json(await probeCamera(camera));
+});
+
+router.post('/:id/start', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  startCamera(camera);
+  db.updateCamera(camera.id, { monitoring: true });
+  setTimeout(() => res.json({ camera: publicCamera(db.cameraById(camera.id)) }), 500);
+});
+
+router.post('/:id/stop', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  stopCamera(camera.id);
+  db.updateCamera(camera.id, { monitoring: false });
+  res.json({ camera: publicCamera(db.cameraById(camera.id)) });
+});
+
+router.get('/:id/stream', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  const token = signToken({ cid: camera.id, uid: req.user.id, scope: 'media' }, config.appSecret, config.streamTokenTtl);
+  res.json({
+    token, expiresIn: config.streamTokenTtl,
+    hlsUrl: `/api/media/${camera.id}/index.m3u8?token=${token}`,
+    snapshotUrl: `/api/media/${camera.id}/snapshot.jpg?token=${token}`,
+    status: streamStatus(camera.id),
+  });
+});
+
+router.post('/:id/snapshot', async (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  try {
+    const jpeg = await snapshot(camera);
+    res.set('Content-Type', 'image/jpeg');
+    res.set('Cache-Control', 'no-store');
+    res.send(jpeg);
+  } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+router.get('/:id/events', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  res.json({ events: db.events({ cameraId: camera.id, limit: 60 }) });
+});
+
+router.post('/:id/motion', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  const plan = planFor(req.user.plan);
+  const enabled = Boolean(req.body?.enabled);
+  if (enabled && !plan.motionAlerts) return res.status(402).json({ error: 'Motion alerts need the Home plan or higher', upgrade: true });
+  db.updateCamera(camera.id, { motionEnabled: enabled, motionSensitivity: Number(req.body?.sensitivity || camera.motionSensitivity || 7) });
+  const updated = db.cameraById(camera.id);
+  if (enabled) {
+    const result = startMotionDetector(updated, (event) => db.addEvent(event));
+    if (result.error) return res.status(429).json({ error: result.error });
+  } else stopMotionDetector(camera.id);
+  res.json({ camera: publicCamera(updated) });
+});
+
+router.get('/:id/recordings', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  res.json({ recordings: listRecordings(camera.id), status: recordingStatus(camera.id) });
+});
+
+router.post('/:id/recordings/start', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  if (!planFor(req.user.plan).recording) return res.status(402).json({ error: 'Recording needs the Home plan or higher', upgrade: true });
+  startRecording(camera);
+  db.updateCamera(camera.id, { recording: true });
+  res.json({ status: recordingStatus(camera.id) });
+});
+
+router.post('/:id/recordings/stop', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  stopRecording(camera.id);
+  db.updateCamera(camera.id, { recording: false });
+  res.json({ status: recordingStatus(camera.id) });
+});
+
+router.delete('/:id/recordings/:file', (req, res) => {
+  const camera = owned(req, res);
+  if (!camera) return;
+  if (!deleteRecording(camera.id, req.params.file)) return res.status(404).json({ error: 'Recording not found' });
+  res.json({ ok: true });
+});
+
+export default router;

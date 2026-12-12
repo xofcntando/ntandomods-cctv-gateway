@@ -1,0 +1,69 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { paths } from './config.js';
+
+const EMPTY = { users: [], cameras: [], events: [], audit: [], meta: { createdAt: new Date().toISOString() } };
+
+class Store {
+  constructor(file) { this.file = file; this.data = structuredClone(EMPTY); this.timer = null; this.load(); }
+  load() {
+    try {
+      if (fs.existsSync(this.file)) {
+        const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+        this.data = { ...structuredClone(EMPTY), ...parsed };
+      }
+    } catch (err) { console.error('[db] read failed:', err.message); this.data = structuredClone(EMPTY); }
+  }
+  save() { if (this.timer) return; this.timer = setTimeout(() => { this.timer = null; this.flush(); }, 120); }
+  flush() {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+      fs.renameSync(tmp, this.file);
+    } catch (err) { console.error('[db] write failed:', err.message); }
+  }
+  users() { return this.data.users; }
+  userById(id) { return this.data.users.find((u) => u.id === id); }
+  userByEmail(email) { const e = String(email || '').toLowerCase(); return this.data.users.find((u) => u.email === e); }
+  userByUsername(username) { const u = String(username || '').toLowerCase(); return this.data.users.find((x) => String(x.username || '').toLowerCase() === u); }
+  userByLogin(login) { const v = String(login || '').trim(); return v ? this.userByEmail(v) || this.userByUsername(v) : null; }
+  addUser(user) { this.data.users.push(user); this.save(); return user; }
+  updateUser(id, patch) { const u = this.userById(id); if (!u) return null; Object.assign(u, patch); this.save(); return u; }
+  removeUser(id) {
+    this.data.users = this.data.users.filter((u) => u.id !== id);
+    this.data.cameras = this.data.cameras.filter((c) => c.ownerId !== id);
+    this.save();
+  }
+  cameras() { return this.data.cameras; }
+  camerasFor(ownerId) { return this.data.cameras.filter((c) => c.ownerId === ownerId); }
+  cameraById(id) { return this.data.cameras.find((c) => c.id === id); }
+  addCamera(camera) { this.data.cameras.push(camera); this.save(); return camera; }
+  updateCamera(id, patch) { const c = this.cameraById(id); if (!c) return null; Object.assign(c, patch, { updatedAt: new Date().toISOString() }); this.save(); return c; }
+  removeCamera(id) {
+    this.data.cameras = this.data.cameras.filter((c) => c.id !== id);
+    this.data.events = this.data.events.filter((e) => e.cameraId !== id);
+    this.save();
+  }
+  events({ ownerId, cameraId, limit = 100 } = {}) {
+    let list = this.data.events;
+    if (cameraId) list = list.filter((e) => e.cameraId === cameraId);
+    if (ownerId) { const mine = new Set(this.camerasFor(ownerId).map((c) => c.id)); list = list.filter((e) => mine.has(e.cameraId)); }
+    return [...list].sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, limit);
+  }
+  addEvent(event) {
+    this.data.events.push(event);
+    if (this.data.events.length > 3000) this.data.events = this.data.events.sort((a, b) => new Date(b.at) - new Date(a.at)).slice(0, 3000);
+    this.save();
+    return event;
+  }
+  clearEvents(cameraId) { this.data.events = cameraId ? this.data.events.filter((e) => e.cameraId !== cameraId) : []; this.save(); }
+  audit(entry) {
+    this.data.audit.unshift({ ...entry, at: new Date().toISOString() });
+    if (this.data.audit.length > 500) this.data.audit.length = 500;
+    this.save();
+  }
+  auditLog(limit = 50) { return this.data.audit.slice(0, limit); }
+}
+export const db = new Store(paths.db);
+process.on('exit', () => db.flush());

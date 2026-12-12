@@ -1,0 +1,38 @@
+# Render blueprint — deploy this file from the Render dashboard ("New > Blueprint")
+services:
+  - type: web
+    name: ntandomods-cctv-gateway
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /data
+      - key: ADMIN_USERNAME
+        value: Ntando
+      - key: ADMIN_PASSWORD
+        sync: false          # set in the dashboard — defaults to "mods"
+      - key: ADMIN_EMAIL
+        value: ntando@ntandomods.com
+      - key: JWT_SECRET
+        generateValue: true
+      - key: APP_SECRET
+        generateValue: true
+      - key: REQUIRE_APPROVAL
+        value: "true"
+      - key: ALLOW_REGISTRATION
+        value: "true"
+      - key: MAX_CAMERAS
+        value: "60"
+      - key: MAX_USERS
+        value: "500"
+    disk:
+      name: cctv-data
+      mountPath: /data
+      sizeGB: 10

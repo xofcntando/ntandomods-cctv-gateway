@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>NtandoMods CCTV Gateway — Link your cameras to any phone</title>
+<meta name="description" content="Connect your RTSP or IP cameras once and watch them live on Android, iOS and PC. Built by Ntandomods." />
+<meta name="theme-color" content="#05080f" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="NtandoCCTV" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icons/icon-192.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="/css/styles.css?v=5" />
+</head>
+<body>
+<div id="app">
+  <header class="nav" id="nav">
+    <a class="brand" href="#/" aria-label="NtandoMods CCTV Gateway home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" width="26" height="26"><defs><linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4f8cff"/><stop offset="1" stop-color="#22d3ee"/></linearGradient></defs><rect x="2" y="6" width="19" height="14" rx="4" fill="url(#bg1)"/><circle cx="11.5" cy="13" r="4" fill="#05080f"/><circle cx="11.5" cy="13" r="1.7" fill="#7dd3fc"/><path d="M22 11.5l6-3v11l-6-3z" fill="url(#bg1)" opacity=".85"/></svg>
+      </span>
+      <span class="brand-text"><strong>NtandoMods</strong><small>CCTV Gateway</small></span>
+    </a>
+    <nav class="nav-links" id="nav-links"></nav>
+    <div class="nav-actions" id="nav-actions"></div>
+    <button class="nav-burger" id="nav-burger" aria-label="Menu"><span></span><span></span><span></span></button>
+  </header>
+  <main id="view" class="view"></main>
+  <footer class="footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <strong>NtandoMods CCTV Gateway</strong>
+        <p>One gateway for every camera you own — RTSP, ONVIF-style HTTP streams and demo feeds, transcoded to HLS so they play natively on Android, iPhone, iPad and any desktop browser.</p>
+      </div>
+      <div class="footer-cols">
+        <div><h5>Product</h5><a href="#/#features">Features</a><a href="#/#pricing">Plans & pricing</a><a href="#/app">Dashboard</a></div>
+        <div><h5>Platforms</h5><span>Android (Chrome / PWA)</span><span>iOS & iPadOS (Safari)</span><span>Windows · macOS · Linux</span></div>
+        <div><h5>Support</h5><a href="#/login">Sign in</a><a href="#/register">Create account</a><span>support@ntandomods.com</span></div>
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span class="made-by">Made by <strong>Ntandomods</strong></span>
+      <span>© <span id="year"></span> NtandoMods. All rights reserved.</span>
+    </div>
+  </footer>
+</div>
+<div id="toast-root" class="toast-root" aria-live="polite"></div>
+<div id="modal-root"></div>
+<script src="/vendor/hls/hls.min.js"></script>
+<script src="/js/app.js?v=5"></script>
+</body>
+</html>
