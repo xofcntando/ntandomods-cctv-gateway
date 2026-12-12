@@ -4,6 +4,8 @@
 
 Paste a camera's stream URL once. The server transcodes it with ffmpeg into HLS, and the same feed then plays natively in Safari on iOS, in Chrome on Android, and in any desktop browser. No NVR, no port forwarding, no app store.
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/xofcntando/ntandomods-cctv-gateway)
+
 ---
 
 ## What's inside
