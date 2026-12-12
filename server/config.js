@@ -51,6 +51,7 @@ export const config = {
   maxStreams: Number(process.env.MAX_STREAMS || 50),
   // re-encoding is the expensive part. Cameras that already send H.264 are passed through
   // (no CPU), so only this many streams may be re-encoded at once.
+  recordingEnabled: process.env.RECORDING_ENABLED === 'true',   // view-only by default: nothing is saved to disk
   maxTranscodes: Number(process.env.MAX_TRANSCODES || 2),
   autoCopy: process.env.AUTO_COPY !== 'false',            // probe the source, pass H.264 through untouched
   memoryGuardPct: Number(process.env.MEMORY_GUARD_PCT || 85), // refuse new streams above this % of container RAM

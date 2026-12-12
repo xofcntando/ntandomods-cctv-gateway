@@ -226,6 +226,7 @@ router.get('/:id/recordings', (req, res) => {
 router.post('/:id/recordings/start', (req, res) => {
   const camera = owned(req, res);
   if (!camera) return;
+  if (!config.recordingEnabled) return res.status(403).json({ error: 'Recording is disabled on this gateway (view-only mode).' });
   if (!planFor(req.user.plan).recording) return res.status(402).json({ error: 'Recording needs the Home plan or higher', upgrade: true });
   startRecording(camera);
   db.updateCamera(camera.id, { recording: true });
