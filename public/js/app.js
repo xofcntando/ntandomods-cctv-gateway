@@ -1301,7 +1301,7 @@
 
     if (state.adminTab === 'users') {
       api('/admin/users').then(({ users }) => {
-        body.innerHTML = `<div class="table-wrap"><table>
+        body.innerHTML = `<div style="margin-bottom:12px"><button class="btn btn-primary btn-sm" id="add-user">${I.plus} Add user</button></div><div class="table-wrap"><table>
           <thead><tr><th>User</th><th>Plan</th><th>Cameras</th><th>Status</th><th>Joined</th><th>Actions</th></tr></thead>
           <tbody>${users.map((u) => `<tr>
             <td><div style="font-weight:600">${esc(u.name)}${u.role === 'admin' ? ' <span class="pill info">admin</span>' : ''}</div><div class="dim" style="font-size:11.5px">${esc(u.email)}</div></td>
@@ -1325,6 +1325,14 @@
         $$('[data-uapprove]').forEach((b) => { b.onclick = async () => { try { await api(`/admin/users/${b.dataset.uapprove}/approve`, { method: 'POST', body: {} }); toast('Approved'); renderAdmin($('#view')); } catch (e) { toast(e.message, 'err'); } }; });
         $$('[data-ususpend]').forEach((b) => { b.onclick = async () => { try { await api(`/admin/users/${b.dataset.ususpend}/suspend`, { method: 'POST' }); toast('User suspended'); renderAdmin($('#view')); } catch (e) { toast(e.message, 'err'); } }; });
         $$('[data-ureinstate]').forEach((b) => { b.onclick = async () => { try { await api(`/admin/users/${b.dataset.ureinstate}/reinstate`, { method: 'POST' }); toast('User reinstated'); renderAdmin($('#view')); } catch (e) { toast(e.message, 'err'); } }; });
+        $('#add-user').onclick = async () => {
+          const username = (prompt('Username for the new user (3-24 letters/numbers):') || '').trim(); if (!username) return;
+          const password = prompt('Password for them (min 8 characters):') || ''; if (!password) return;
+          const email = (prompt('Email (optional, leave blank to skip):') || '').trim();
+          const plan = (prompt('Plan: starter, home, pro or business', 'starter') || 'starter').trim().toLowerCase();
+          try { await api('/admin/users', { method: 'POST', body: { username, password, email, plan } }); alert(`User created.\n\nGive them this login:\nUsername: ${username}\nPassword: ${password}`); renderAdmin($('#view')); }
+          catch (e) { toast(e.message, 'err'); }
+        };
         $$('[data-udel]').forEach((b) => { b.onclick = async () => { if (!confirm('Delete this user and all their cameras?')) return; try { await api(`/admin/users/${b.dataset.udel}`, { method: 'DELETE' }); toast('User deleted'); renderAdmin($('#view')); } catch (e) { toast(e.message, 'err'); } }; });
       }).catch((err) => { body.innerHTML = `<div class="empty">${I.alert}<p>${esc(err.message)}</p></div>`; });
       return;

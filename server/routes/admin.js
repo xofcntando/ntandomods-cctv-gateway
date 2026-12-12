@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { planFor, publicPlans } from '../plans.js';
-import { requireAdmin, publicUser } from '../auth.js';
+import crypto from 'node:crypto';
+import { requireAdmin, publicUser, hashPassword } from '../auth.js';
 import { publicCamera } from './cameras.js';
 import { activeCount, storageUsage, stopCamera } from '../streamManager.js';
 import { stopMotionDetector } from '../motion.js';
@@ -27,6 +28,31 @@ router.get('/overview', (req, res) => {
 
 router.get('/users', (req, res) => {
   res.json({ users: db.users().map((u) => ({ ...publicUser(u), cameraCount: db.camerasFor(u.id).length })) });
+});
+
+// Admin creates an account directly: approved immediately, admin hands the login to the person.
+router.post('/users', async (req, res) => {
+  try {
+    const username = String(req.body?.username || '').trim();
+    const email = String(req.body?.email || '').trim().toLowerCase() || (username ? `${username.toLowerCase()}@users.local` : '');
+    const password = String(req.body?.password || '');
+    const name = String(req.body?.name || '').trim() || username || email.split('@')[0];
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address' });
+    if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+    if (username && !/^[a-zA-Z0-9._-]{3,24}$/.test(username)) return res.status(400).json({ error: 'Username: 3-24 letters, numbers, dot, dash or underscore' });
+    if (db.userByEmail(email)) return res.status(409).json({ error: 'An account with that email already exists' });
+    if (username && db.userByUsername(username)) return res.status(409).json({ error: 'That username is taken' });
+    const user = {
+      id: crypto.randomUUID(), email, username: username || null, name,
+      role: req.body?.role === 'admin' ? 'admin' : 'user', status: 'approved',
+      plan: planFor(String(req.body?.plan || 'starter')).id, requestedPlan: null,
+      passwordHash: await hashPassword(password),
+      createdAt: new Date().toISOString(), approvedAt: new Date().toISOString(), approvedBy: req.user.email, lastLoginAt: null,
+    };
+    db.addUser(user);
+    db.audit({ action: 'user.create', actor: req.user.email, detail: `${user.email} plan=${user.plan} role=${user.role}` });
+    res.status(201).json({ user: publicUser(user) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 router.post('/users/:id/approve', (req, res) => {
