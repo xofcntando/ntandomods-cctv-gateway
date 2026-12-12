@@ -48,9 +48,17 @@ export const config = {
   hlsListSize: Number(process.env.HLS_LIST_SIZE || 6),
   segmentSeconds: Number(process.env.RECORD_SEGMENT_SECONDS || 300),
   // resource guards — free instances have 512MB RAM, so keep transcoding lean
-  maxStreams: Number(process.env.MAX_STREAMS || 4),
-  transcodePreset: process.env.TRANSCODE_PRESET || 'veryfast',
-  transcodeScale: process.env.TRANSCODE_SCALE || '',      // e.g. "854:-2"
+  maxStreams: Number(process.env.MAX_STREAMS || 50),
+  // re-encoding is the expensive part. Cameras that already send H.264 are passed through
+  // (no CPU), so only this many streams may be re-encoded at once.
+  maxTranscodes: Number(process.env.MAX_TRANSCODES || 2),
+  autoCopy: process.env.AUTO_COPY !== 'false',            // probe the source, pass H.264 through untouched
+  memoryGuardPct: Number(process.env.MEMORY_GUARD_PCT || 85), // refuse new streams above this % of container RAM
+  resumeOnBoot: process.env.RESUME_ON_BOOT !== 'false',   // restart cameras that were running before a restart
+  transcodePreset: process.env.TRANSCODE_PRESET || 'ultrafast',
+  transcodeMaxWidth: Number(process.env.TRANSCODE_MAX_WIDTH || 960),
+  transcodeFps: Number(process.env.TRANSCODE_FPS || 15),
+  transcodeScale: process.env.TRANSCODE_SCALE || '',      // optional explicit override, e.g. "854:-2"
   transcodeThreads: Number(process.env.TRANSCODE_THREADS || 0),
   defaultBitrate: process.env.DEFAULT_BITRATE || '1800k',
   // free-tier persistence: restore db.json from a base64 env var on boot

@@ -8,8 +8,8 @@ import { config, paths } from './config.js';
 import { db, initDb } from './db.js';
 import { hashPassword, publicUser } from './auth.js';
 import { planFor } from './plans.js';
-import { stopAll } from './streamManager.js';
-import { stopAllDetectors } from './motion.js';
+import { stopAll, startCamera } from './streamManager.js';
+import { stopAllDetectors, startMotionDetector } from './motion.js';
 import authRoutes from './routes/auth.js';
 import cameraRoutes from './routes/cameras.js';
 import adminRoutes from './routes/admin.js';
@@ -85,11 +85,25 @@ async function seedAdmin() {
   };
   db.addUser(admin);
   db.audit({ actor: 'system', action: 'admin.seed', detail: `Seeded administrator ${config.adminUsername}` });
-  console.log(`[seed] created administrator ${config.adminUsername} / ${config.adminPassword}`);
+  console.log(`[seed] created administrator ${config.adminUsername}`);
   return admin;
 }
 
 let server = null;
+
+// After a crash or redeploy ffmpeg is gone; bring back the cameras that were running, staggered
+// so the instance is not hit by every probe/encoder at the same moment.
+function resumeCameras() {
+  const todo = db.cameras().filter((c) => c.monitoring);
+  if (!todo.length) return;
+  console.log(`[resume] restarting ${todo.length} camera(s)`);
+  todo.forEach((camera, i) => setTimeout(() => {
+    try {
+      startCamera(camera);
+      if (camera.motionEnabled) startMotionDetector(camera, (event) => db.addEvent(event));
+    } catch (e) { console.error('[resume] failed', camera.name, e.message); }
+  }, 1500 * i).unref?.());
+}
 
 async function start() {
   // Connect the storage backend before anything touches the database.
@@ -99,9 +113,10 @@ async function start() {
     await seedAdmin();
     console.log(`\n  ${config.brand} CCTV Gateway`);
     console.log(`  → http://localhost:${config.port}`);
-    console.log(`  → admin: ${config.adminUsername} / ${config.adminPassword}`);
+    console.log(`  → admin: ${config.adminUsername}`);
     console.log(`  → storage: ${db.backend}`);
     console.log(`  → data: ${paths.data}\n`);
+    if (config.resumeOnBoot) resumeCameras();
   });
   return server;
 }

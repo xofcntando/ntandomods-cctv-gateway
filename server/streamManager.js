@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { config, paths } from './config.js';
 import { decrypt } from './crypto.js';
 
@@ -40,15 +41,18 @@ function inputArgs(camera) {
   return args;
 }
 
-function videoArgs(camera) {
-  if (camera.transcode === false) return ['-c:v', 'copy'];
+function videoArgs(camera, mode) {
+  if (mode === 'copy') return ['-c:v', 'copy'];
   const bitrate = camera.bitrate || config.defaultBitrate || '1800k';
-  const args = ['-c:v', 'libx264', '-preset', camera.preset || config.transcodePreset || 'veryfast', '-tune', 'zerolatency',
-    '-pix_fmt', 'yuv420p', '-profile:v', 'main', '-g', '50', '-sc_threshold', '0',
+  const fps = config.transcodeFps > 0 ? config.transcodeFps : 25;
+  const args = ['-c:v', 'libx264', '-preset', camera.preset || config.transcodePreset || 'ultrafast', '-tune', 'zerolatency',
+    '-pix_fmt', 'yuv420p', '-profile:v', 'main', '-g', String(fps * 2), '-sc_threshold', '0',
     '-b:v', bitrate, '-maxrate', bitrate, '-bufsize', '3600k'];
-  // free instances are memory constrained — downscale and cap encoder threads
+  // keep encoding cheap: cap width (never upscale) and frame rate
   const scale = camera.scale || config.transcodeScale;
   if (scale) args.push('-vf', `scale=${scale}`);
+  else if (config.transcodeMaxWidth > 0) args.push('-vf', `scale=w='min(${config.transcodeMaxWidth},iw)':h=-2`);
+  if (config.transcodeFps > 0) args.push('-r', String(config.transcodeFps));
   if (config.transcodeThreads > 0) args.push('-threads', String(config.transcodeThreads));
   return args;
 }
@@ -65,29 +69,100 @@ function pushLog(state, chunk) {
   if (/error|failed|invalid|refused|timed out|unauthorized/i.test(text)) state.lastError = text.slice(0, 400);
 }
 
+/** Fraction (0-1) of container memory in use. Uses cgroup limits so it works on Render. */
+export function memoryUsage() {
+  const num = (f) => { try { return Number(fs.readFileSync(f, 'utf8').trim()); } catch { return NaN; } };
+  let max = num('/sys/fs/cgroup/memory.max'); let cur = num('/sys/fs/cgroup/memory.current');
+  if (Number.isFinite(max) && Number.isFinite(cur)) {
+    try { // ignore reclaimable page cache, count only real (anon + shmem) memory
+      const stat = fs.readFileSync('/sys/fs/cgroup/memory.stat', 'utf8');
+      const anon = Number(/^anon (\d+)/m.exec(stat)?.[1]); const shmem = Number(/^shmem (\d+)/m.exec(stat)?.[1] || 0);
+      if (Number.isFinite(anon)) cur = anon + shmem;
+    } catch {}
+    return cur / max;
+  }
+  max = num('/sys/fs/cgroup/memory/memory.limit_in_bytes'); cur = num('/sys/fs/cgroup/memory/memory.usage_in_bytes');
+  if (Number.isFinite(max) && Number.isFinite(cur) && max < 2 ** 60) return cur / max;
+  return 1 - os.freemem() / os.totalmem();
+}
+
+function probeCodec(camera, timeoutMs = 12000) {
+  return new Promise((resolve) => {
+    const url = sourceUrl(camera);
+    if (!url) return resolve(null);
+    const args = ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0'];
+    if (/^rtsp/i.test(url)) args.push('-rtsp_transport', camera.transport || 'tcp');
+    args.push(url);
+    let out = ''; let done = false;
+    const proc = spawn(config.ffprobe, args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    const finish = (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+    const timer = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} finish(null); }, timeoutMs);
+    proc.stdout.on('data', (d) => { out += d.toString(); });
+    proc.on('error', () => finish(null));
+    proc.on('close', () => finish(out.trim().split(/\s+/)[0]?.toLowerCase() || null));
+  });
+}
+
+export function activeTranscodes() {
+  let n = 0; for (const [id, st] of LIVE) if (isRunning(id) && st.mode === 'transcode') n += 1; return n;
+}
+
 export function startCamera(camera) {
-  // free instances have limited RAM — refuse to over-subscribe ffmpeg
-  if (!isRunning(camera.id) && config.maxStreams > 0 && activeCount() >= config.maxStreams) {
+  const already = isRunning(camera.id);
+  if (!already && config.maxStreams > 0 && activeCount() >= config.maxStreams) {
     throw new Error(`Stream limit reached (${config.maxStreams} simultaneous cameras). Stop another camera or raise MAX_STREAMS.`);
+  }
+  const mem = memoryUsage();
+  if (!already && config.memoryGuardPct > 0 && mem * 100 >= config.memoryGuardPct) {
+    throw new Error(`Server memory is ${Math.round(mem * 100)}% full - not starting another stream so the gateway stays up. Stop a camera or upgrade the instance.`);
   }
   stopCamera(camera.id);
   const outDir = hlsDirFor(camera.id);
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
+  const state = { cameraId: camera.id, proc: null, outDir, desired: true, status: 'starting', pending: true, mode: null,
+    startedAt: Date.now(), restarts: 0, lastError: null, log: [], timer: null, watchdog: null };
+  LIVE.set(camera.id, state);
+
+  const decide = async () => {
+    if (camera.transcode === false) return 'copy';
+    if (camera.source === 'demo') return 'transcode';          // synthetic feed has no source codec
+    if (!config.autoCopy) return 'transcode';
+    const codec = await probeCodec(camera);
+    state.sourceCodec = codec;
+    return codec === 'h264' ? 'copy' : 'transcode';             // H.264 plays natively in browsers
+  };
+  decide().then((mode) => {
+    if (LIVE.get(camera.id) !== state || !state.desired) return;   // stopped while probing
+    if (mode === 'transcode' && config.maxTranscodes > 0 && activeTranscodes() >= config.maxTranscodes) {
+      state.pending = false; state.desired = false; state.status = 'error';
+      state.lastError = `This camera needs re-encoding (${state.sourceCodec || 'unknown codec'}) and ${config.maxTranscodes} re-encoded streams are already running. Switch the camera to H.264 or raise MAX_TRANSCODES.`;
+      return;
+    }
+    state.mode = mode; state.pending = false;
+    launch(camera, state, mode, outDir);
+  }).catch((e) => { state.pending = false; state.status = 'error'; state.lastError = e.message; });
+  return state;
+}
+
+function launch(camera, state, mode, outDir) {
   const args = ['-hide_banner', '-loglevel', 'warning', '-nostdin', ...inputArgs(camera),
-    ...videoArgs(camera), ...audioArgs(camera), '-f', 'hls',
+    ...videoArgs(camera, mode), ...audioArgs(camera), '-f', 'hls',
     '-hls_time', String(config.hlsTime), '-hls_list_size', String(config.hlsListSize),
     '-hls_flags', 'delete_segments+append_list+omit_endlist+independent_segments',
     '-hls_segment_type', 'mpegts',
     '-hls_segment_filename', path.join(outDir, 'seg_%06d.ts'),
     path.join(outDir, 'index.m3u8')];
-
-  const state = { cameraId: camera.id, proc: null, outDir, desired: true, status: 'starting',
-    startedAt: Date.now(), restarts: 0, lastError: null, log: [], timer: null };
   const proc = spawn(config.ffmpeg, args, { stdio: ['ignore', 'ignore', 'pipe'] });
   state.proc = proc;
-  LIVE.set(camera.id, state);
+
+  // If nothing is produced, say why instead of sitting on "starting" forever.
+  state.watchdog = setTimeout(() => {
+    if (state.proc !== proc || fs.existsSync(playlistPath(camera.id))) return;
+    if (!state.lastError) state.lastError = 'No video received after 25s. The camera must be reachable from the internet - private addresses (192.168.x.x, 10.x.x.x, 172.16-31.x.x) cannot be reached from a cloud server. Use a public IP/domain with the port forwarded, or a tunnel (Tailscale / Cloudflare Tunnel).';
+  }, 25000);
+  state.watchdog.unref?.();
 
   proc.stderr.on('data', (chunk) => pushLog(state, chunk));
 
@@ -135,6 +210,7 @@ export function stopCamera(cameraId) {
   if (!state) return false;
   state.desired = false;
   if (state.timer) clearTimeout(state.timer);
+  if (state.watchdog) clearTimeout(state.watchdog);
   state.timer = null;
   try {
     if (state.proc && state.proc.exitCode === null) {
@@ -148,7 +224,7 @@ export function stopCamera(cameraId) {
 
 export const isRunning = (cameraId) => {
   const s = LIVE.get(cameraId);
-  return Boolean(s && s.desired && s.proc && s.proc.exitCode === null);
+  return Boolean(s && s.desired && (s.pending || (s.proc && s.proc.exitCode === null)));
 };
 
 export function streamStatus(cameraId) {

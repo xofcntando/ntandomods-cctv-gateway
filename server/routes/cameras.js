@@ -12,6 +12,18 @@ import {
 import { startMotionDetector, stopMotionDetector, motionStatus } from '../motion.js';
 import { probeCamera } from '../probe.js';
 
+const BITRATES = ['900k', '1200k', '1800k', '2500k', '4000k'];
+const cleanBitrate = (v) => { const b = String(v || '').trim().toLowerCase(); return BITRATES.includes(b) ? b : null; };
+function privateHostWarning(url) {
+  try {
+    const h = new URL(url).hostname;
+    if (/^(10\.|192\.168\.|127\.|169\.254\.)/.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || h === 'localhost' || h.endsWith('.local')) {
+      return `${h} is a private network address. This gateway runs in the cloud and cannot reach it. Use a public IP/domain with the port forwarded, or a tunnel (Tailscale / Cloudflare Tunnel).`;
+    }
+  } catch {}
+  return null;
+}
+
 const router = Router();
 router.use(requireAuth);
 
@@ -62,6 +74,9 @@ router.post('/', (req, res) => {
       if (!/^(rtsp|rtsps|http|https):\/\//i.test(url)) return res.status(400).json({ error: 'URL must start with rtsp://, rtsps://, http:// or https://' });
     }
 
+    const bitrate = req.body?.bitrate ? cleanBitrate(req.body.bitrate) : '1800k';
+    if (!bitrate) return res.status(400).json({ error: `Bitrate must be one of ${BITRATES.join(', ')}` });
+
     const camera = {
       id: crypto.randomUUID().slice(0, 8), ownerId: req.user.id,
       name: name.slice(0, 60), location: String(req.body?.location || '').slice(0, 80),
@@ -69,7 +84,7 @@ router.post('/', (req, res) => {
       password: encrypt(String(req.body?.password || ''), config.appSecret),
       transport: req.body?.transport === 'udp' ? 'udp' : 'tcp',
       transcode: req.body?.transcode !== false, audio: req.body?.audio !== false,
-      bitrate: String(req.body?.bitrate || '1800k'),
+      bitrate,
       motionEnabled: Boolean(req.body?.motionEnabled) && plan.motionAlerts,
       motionSensitivity: Number(req.body?.motionSensitivity || 7),
       monitoring: false, recording: false, createdAt: new Date().toISOString(),
@@ -84,6 +99,8 @@ router.post('/', (req, res) => {
       console.error('[camera] start failed', e.message);
       db.updateCamera(camera.id, { monitoring: false });
     }
+    if (!streamWarning) db.updateCamera(camera.id, { monitoring: true });   // so it resumes after a restart
+    if (!streamWarning && source !== 'demo') streamWarning = privateHostWarning(url);
     if (camera.motionEnabled && !streamWarning) {
       try { startMotionDetector(camera, (event) => db.addEvent(event)); } catch (e) { console.error('[motion] start failed', e.message); }
     }
@@ -108,7 +125,11 @@ router.patch('/:id', (req, res) => {
   if (req.body?.transport) patch.transport = req.body.transport === 'udp' ? 'udp' : 'tcp';
   if (req.body?.transcode !== undefined) patch.transcode = Boolean(req.body.transcode);
   if (req.body?.audio !== undefined) patch.audio = Boolean(req.body.audio);
-  if (req.body?.bitrate) patch.bitrate = String(req.body.bitrate);
+  if (req.body?.bitrate) {
+    const b = cleanBitrate(req.body.bitrate);
+    if (!b) return res.status(400).json({ error: `Bitrate must be one of ${BITRATES.join(', ')}` });
+    patch.bitrate = b;
+  }
   if (req.body?.motionSensitivity) patch.motionSensitivity = Number(req.body.motionSensitivity);
   if (req.body?.url) {
     const url = String(req.body.url).trim();
