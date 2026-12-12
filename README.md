@@ -22,6 +22,10 @@ Paste a camera's stream URL once. The server transcodes it with ffmpeg into HLS,
 | --- | --- |
 | ![Admin](docs/screenshots/05-admin-console.png) | ![Plans](docs/screenshots/06-plans.png) |
 
+| Admin console — free-tier Backup / Snapshot | Free-tier snapshot value |
+| --- | --- |
+| ![Admin free tier](docs/screenshots/07-admin-free-tier.png) | ![Snapshot modal](docs/screenshots/08-snapshot-modal.png) |
+
 ---
 
 ## What's inside
