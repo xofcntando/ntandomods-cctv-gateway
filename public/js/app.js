@@ -218,7 +218,7 @@
       <div class="plan-name">${esc(p.name)}</div>
       <div class="plan-tag">${esc(p.tagline)}</div>
       <div class="plan-price"><strong>${p.price === 0 ? '$0' : `$${p.price}`}</strong><span>${p.price === 0 ? '' : `/${p.interval}`}</span></div>
-      <div class="plan-annual">${p.price === 0 ? 'Free forever — no card needed' : `or $${p.annual}/year · save ${Math.round((1 - p.annual / (p.price * 12)) * 100)}%`}</div>
+      <div class="plan-annual">${p.price === 0 ? 'Free for 7 days - no card needed' : `or $${p.annual}/year · save ${Math.round((1 - p.annual / (p.price * 12)) * 100)}%`}</div>
       <ul class="plan-features">
         ${p.features.map((f) => `<li>${I.check}<span>${esc(f)}</span></li>`).join('')}
       </ul>
@@ -286,7 +286,6 @@
             [I.film, 'Continuous recording', 'Rolling MP4 segments written to disk, browsable and downloadable from the dashboard, with retention that matches your plan.'],
             [I.shield, 'Admin approval workflow', 'Every new account waits for the administrator. Ntando reviews sign-ups, assigns a plan, suspends abuse, and every action lands in an audit log.'],
             [I.lock, 'Signed media tokens', 'Video elements cannot send auth headers, so every playlist and segment URL carries a short-lived HMAC token scoped to one camera and one user.'],
-            [I.cloud, 'Deploy on Render in minutes', 'A single Dockerfile plus render.yaml blueprint. Attach a persistent disk for recordings and you have a production gateway with HTTPS included.'],
           ].map(([ico, title, body]) => `<article class="feature"><div class="feature-ico">${ico}</div><h3>${title}</h3><p>${body}</p></article>`).join('')}
         </div>
       </div>
@@ -306,12 +305,30 @@
       </div>
     </section>
 
+    <section class="section" id="why" style="padding-top:0">
+      <div class="wrap">
+        <div class="section-head">
+          <span class="eyebrow">Why choose us</span>
+          <h2>Simple, private and made for real cameras</h2>
+        </div>
+        <div class="feature-grid">
+          ${[
+            [I.camera, 'Works with the cameras you own', 'Hikvision, Dahua, Reolink, Tapo and any RTSP or HTTP stream. No special hardware or apps.'],
+            [I.bolt, 'Live in two minutes', 'Paste one stream URL and watch on Android, iPhone or PC. No NVR and nothing to install.'],
+            [I.lock, 'Your footage stays private', 'Camera passwords are encrypted and every video link is signed and expires. Free plan never records.'],
+            [I.shield, 'Personal approval and support', 'Every account is reviewed by a real person, who sets up your plan and helps when something breaks.'],
+            [I.film, 'Fair, flat pricing', 'Free 7-day trial, then $15/month for 2 cameras with recording. No hidden fees, cancel any time.'],
+          ].map(([ico, title, body]) => `<article class="feature"><div class="feature-ico">${ico}</div><h3>${title}</h3><p>${body}</p></article>`).join('')}
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="pricing" style="padding-top:0">
       <div class="wrap">
         <div class="section-head">
           <span class="eyebrow">Plans & pricing</span>
           <h2>Pay for the cameras you actually have</h2>
-          <p class="lead">Start free with a single camera. Upgrade when you add more — the administrator applies the change after approval, so nothing is charged automatically.</p>
+          <p class="lead">Try one camera free for 7 days (live view only, no recording). Upgrade for recording and more cameras — the administrator applies the change after approval, so nothing is charged automatically.</p>
         </div>
         <div class="pricing-grid">${plans.map((p) => planCard(p)).join('')}</div>
         <p class="pricing-note">Prices in USD. Annual billing saves roughly two months. Every plan includes the Android, iOS and desktop apps because it is the same web gateway.</p>
@@ -1233,7 +1250,7 @@
           const snap = await api('/admin/snapshot');
           openModal('Free-tier snapshot', `
             <p class="muted" style="font-size:13.5px;margin-bottom:12px">
-              Render's free instances have no disk, so accounts and cameras reset on every redeploy.
+              Free hosting has no disk, so accounts and cameras reset on every redeploy.
               Paste this value into the <span class="mono">${esc(snap.envVar)}</span> environment variable
               to restore ${snap.counts.users} users and ${snap.counts.cameras} cameras on the next boot.
             </p>

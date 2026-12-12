@@ -34,6 +34,13 @@ export function requireAuth(req, res, next) {
   if (!user) return res.status(401).json({ error: 'Please sign in to continue' });
   if (user.status === 'suspended') return res.status(403).json({ error: 'This account has been suspended' });
   if (user.status === 'pending') return res.status(403).json({ error: 'Your account is awaiting admin approval', pending: true });
+  // Starter is a 7-day trial counted from approval; admins are exempt.
+  if (user.role !== 'admin' && user.plan === 'starter') {
+    const start = Date.parse(user.approvedAt || user.createdAt || '');
+    if (start && Date.now() > start + 7 * 86400000) {
+      return res.status(402).json({ error: 'Your 7-day free trial has ended. Ask the administrator to upgrade your plan.', upgrade: true });
+    }
+  }
   req.user = user;
   next();
 }
