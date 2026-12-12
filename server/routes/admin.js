@@ -103,26 +103,59 @@ router.post('/cameras/:id/stop', (req, res) => {
 
 router.get('/audit', (req, res) => res.json({ audit: db.auditLog(100) }));
 
-/* ---- free-tier persistence helpers -------------------------------------
-   Render's free instances have no disk, so the whole database is exported as
-   base64 and pasted into the DB_SNAPSHOT environment variable. On boot the
-   server writes it back to db.json before seeding the admin account.        */
+/* ---- persistence helpers -----------------------------------------------
+   JSON backend: Render's free instances have no disk, so the whole database
+   is exported as base64 and pasted into DB_SNAPSHOT. On boot the server
+   writes it back to db.json before seeding the admin account.
+   Mongo backend: data already lives outside the container, so the snapshot
+   is only useful as an offline copy.                                    */
 
-router.get('/backup', (req, res) => {
-  db.audit({ action: 'db.backup', actor: req.user.email, detail: 'download' });
+router.get('/backup', async (req, res) => {
+  db.audit({ action: 'db.backup', actor: req.user.email, detail: `download (${db.backend})` });
+  const payload = await db.liveSnapshot();
   res.setHeader('content-disposition', `attachment; filename="ntandomods-backup-${new Date().toISOString().slice(0, 10)}.json"`);
-  res.type('application/json').send(db.snapshotJson());
+  res.type('application/json').send(JSON.stringify(payload, null, 2));
 });
 
 router.get('/snapshot', (req, res) => {
   const b64 = db.snapshotBase64();
+  const mongo = db.backend === 'mongo';
   res.json({
+    backend: db.backend,
     envVar: 'DB_SNAPSHOT',
     base64: b64,
     bytes: Buffer.byteLength(b64, 'utf8'),
     counts: db.stats(),
-    instructions: 'Render Dashboard → your service → Environment → add DB_SNAPSHOT with this value → Save (redeploys).',
+    instructions: mongo
+      ? 'Running on MongoDB — your data is already durable. This value is an offline copy you can POST to /api/admin/restore if you ever need to rebuild the database.'
+      : 'Render Dashboard → your service → Environment → add DB_SNAPSHOT with this value → Save (redeploys).',
   });
+});
+
+/* Restore a backup into the active backend. Accepts either the plain db.json
+   export or the base64 blob from /snapshot. Used to move a JSON deployment
+   onto MongoDB without losing accounts and cameras. */
+router.post('/restore', async (req, res) => {
+  const { base64, data, mode = 'merge' } = req.body || {};
+  let payload = data;
+  if (!payload && base64) {
+    try { payload = JSON.parse(Buffer.from(String(base64).trim(), 'base64').toString('utf8')); }
+    catch { return res.status(400).json({ error: 'base64 is not valid JSON' }); }
+  }
+  if (!payload || typeof payload !== 'object') {
+    return res.status(400).json({ error: 'Send { data: {...} } or { base64: "..." }' });
+  }
+  if (mode === 'replace') {
+    for (const u of db.users()) db.removeUser(u.id);
+    for (const c of db.cameras()) db.removeCamera(c.id);
+    db.clearEvents();
+  }
+  if (typeof db.importData !== 'function') {
+    return res.status(409).json({ error: `The ${db.backend} backend cannot import data. Set MONGO_URL to restore into MongoDB.` });
+  }
+  const imported = await db.importData(payload);
+  db.audit({ action: 'db.restore', actor: req.user.email, detail: `${mode}: ${JSON.stringify(imported)}` });
+  res.json({ ok: true, backend: db.backend, mode, imported, counts: db.stats() });
 });
 
 export default router;

@@ -56,6 +56,11 @@ export const config = {
   // free-tier persistence: restore db.json from a base64 env var on boot
   dbSnapshot: process.env.DB_SNAPSHOT || '',
   ephemeral: !process.env.DATA_DIR || process.env.DATA_DIR === '/app/data',
+  // storage backend: set MONGO_URL to use MongoDB, leave blank for the JSON file
+  mongoUrl: process.env.MONGO_URL || process.env.MONGODB_URI || '',
+  mongoDb: process.env.MONGO_DB || 'ntandomods_cctv',
+  // when true a broken MONGO_URL is fatal instead of silently falling back to JSON
+  mongoRequired: process.env.MONGO_REQUIRED === 'true',
   publicUrl: process.env.PUBLIC_URL || '',
   adminUsername: process.env.ADMIN_USERNAME || 'Ntando',
   adminPassword: process.env.ADMIN_PASSWORD || 'mods',

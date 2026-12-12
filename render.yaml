@@ -55,9 +55,21 @@ services:
       - key: HLS_LIST_SIZE
         value: "4"
 
+      # ---- storage backend ----
+      # Leave MONGO_URL blank to use the JSON file at DATA_DIR (with DB_SNAPSHOT
+      # below). Set it to a MongoDB Atlas connection string and accounts,
+      # cameras and events survive redeploys with no disk and no snapshot.
+      - key: MONGO_URL
+        sync: false
+      - key: MONGO_DB
+        value: ntandomods_cctv
+      - key: MONGO_REQUIRED
+        value: "false"
+
       # ---- free-tier persistence ----
       # Paste the base64 blob from Admin console > Backup to restore accounts,
       # cameras and plans after a redeploy. Leave blank for a clean install.
+      # Ignored when MONGO_URL is set.
       - key: DB_SNAPSHOT
         sync: false
 

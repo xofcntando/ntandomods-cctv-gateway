@@ -93,7 +93,31 @@ Nothing else is required. The blueprint already sets `plan: free`, `DATA_DIR=/ap
 
 ### Keeping data on the free tier
 
-Because there is no disk, the database is restored from an environment variable on boot.
+There are two ways to make data survive a redeploy. **MongoDB is the recommended one** — set it up once and forget about it.
+
+#### Option A — MongoDB (recommended)
+
+Free instances have no disk, but MongoDB lives outside the container, so accounts, cameras, events and audit history survive every redeploy, restart and wake-from-sleep with no manual step.
+
+1. Create a free cluster at [MongoDB Atlas](https://www.mongodb.com/cloud/atlas/register) (M0 free tier, no card).
+2. **Database Access** → add a user with a password.
+3. **Network Access** → allow `0.0.0.0/0` (Render's IPs are dynamic on the free plan).
+4. **Connect → Drivers** → copy the `mongodb+srv://…` string.
+5. Render Dashboard → your service → **Environment** → set `MONGO_URL` to that string → **Save**.
+
+The boot log then prints:
+
+```
+[db] mongo connected: cluster0.xxxxx.mongodb.net/ntandomods_cctv
+[db] mongo hydrated: 2 users, 1 cameras, 0 events
+[db] backend: mongo
+```
+
+That's it. `DB_SNAPSHOT` is ignored while `MONGO_URL` is set. Collections are `users`, `cameras`, `events` and `audit`, each indexed on `id` (unique) plus the fields the app filters on.
+
+#### Option B — DB_SNAPSHOT (no external service)
+
+If you would rather not run a database, the whole JSON document can be restored from an environment variable on boot.
 
 1. Sign in as admin → **Admin console → Snapshot**.
 2. Copy the base64 value.
@@ -102,13 +126,30 @@ Because there is no disk, the database is restored from an environment variable 
 
 Real files always win: if `db.json` already exists on the container, the snapshot is ignored. Take a fresh snapshot after adding cameras or approving users, otherwise the next redeploy rolls back to the older copy. **Backup** in the same toolbar downloads a plain `db.json` you can keep offline.
 
+#### Moving an existing JSON deployment onto MongoDB
+
+1. Set `MONGO_URL` and redeploy (the app comes up with an empty database).
+2. Admin console → **Backup** → save the `.json` file.
+3. POST it to the restore endpoint:
+
+```bash
+curl -X POST https://<your-app>.onrender.com/api/admin/restore \
+  -H "authorization: Bearer <admin token>" \
+  -H "content-type: application/json" \
+  -d "{\"data\": $(cat ntandomods-backup-*.json), \"mode\": \"merge\"}"
+```
+
+`mode: "merge"` upserts by `id`; `mode: "replace"` wipes users, cameras and events first. The response reports how many documents were imported and the new counts.
+
 ### Upgrading to a real disk
 
-Free instances cannot mount disks. When you want always-on streaming and durable storage:
+Free instances cannot mount disks. When you want always-on streaming and durable local storage:
 
 1. Change `plan: free` to `plan: starter` in `render.yaml`.
 2. Uncomment the `disk:` block at the bottom and set `DATA_DIR=/data`.
 3. Remove `DB_SNAPSHOT` (no longer needed) and raise `MAX_STREAMS` to 4–8.
+
+MongoDB and a disk are independent — you can keep `MONGO_URL` set with a disk mounted, in which case Mongo wins and the disk only holds HLS segments and recordings.
 
 ### Manual web service instead of the blueprint
 
@@ -222,8 +263,9 @@ render.yaml
 | `GET` | `/api/media/:id/index.m3u8?t=…` | token-authorised playlist |
 | `GET` | `/api/admin/overview` | stats, pending queue, audit |
 | `POST` | `/api/admin/users/:id/approve` | approve + assign plan |
-| `GET` | `/api/admin/backup` | download `db.json` |
+| `GET` | `/api/admin/backup` | download `db.json` (live dump on MongoDB) |
 | `GET` | `/api/admin/snapshot` | base64 value for `DB_SNAPSHOT` |
+| `POST` | `/api/admin/restore` | import a backup into the active backend |
 
 ---
 

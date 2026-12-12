@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config, paths } from './config.js';
-import { db } from './db.js';
+import { db, initDb } from './db.js';
 import { hashPassword, publicUser } from './auth.js';
 import { planFor } from './plans.js';
 import { stopAll } from './streamManager.js';
@@ -29,7 +29,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.get('/healthz', (req, res) => res.json({ ok: true, service: 'ntandomods-cctv-gateway', uptime: Math.round(process.uptime()), at: new Date().toISOString() }));
+app.get('/healthz', (req, res) => res.json({ ok: true, service: 'ntandomods-cctv-gateway', uptime: Math.round(process.uptime()), storage: db.backend, at: new Date().toISOString() }));
 
 app.get('/api/meta', (req, res) => {
   res.json({
@@ -89,12 +89,26 @@ async function seedAdmin() {
   return admin;
 }
 
-const server = app.listen(config.port, config.host, async () => {
-  await seedAdmin();
-  console.log(`\n  ${config.brand} CCTV Gateway`);
-  console.log(`  → http://localhost:${config.port}`);
-  console.log(`  → admin: ${config.adminUsername} / ${config.adminPassword}`);
-  console.log(`  → data: ${paths.data}\n`);
+let server = null;
+
+async function start() {
+  // Connect the storage backend before anything touches the database.
+  await initDb();
+
+  server = app.listen(config.port, config.host, async () => {
+    await seedAdmin();
+    console.log(`\n  ${config.brand} CCTV Gateway`);
+    console.log(`  → http://localhost:${config.port}`);
+    console.log(`  → admin: ${config.adminUsername} / ${config.adminPassword}`);
+    console.log(`  → storage: ${db.backend}`);
+    console.log(`  → data: ${paths.data}\n`);
+  });
+  return server;
+}
+
+start().catch((err) => {
+  console.error('[fatal] startup failed:', err?.stack || err?.message || err);
+  process.exit(1);
 });
 
 let shuttingDown = false;
